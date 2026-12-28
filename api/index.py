@@ -43,7 +43,7 @@ CONTENT_CACHE = {}
 PLAYER_ACTIONS = {
     "answer", "passPrompt", "requestHint", "chooseWhoSaidPhrase",
     "guessWhoSaid", "requestWhoAmIHint", "answerLie", "answerSong",
-    "bombAction", "guessBomb", "buzzMystery", "guessMystery",
+    "bombAction", "guessBomb", "buzzMystery", "guessMystery", "react",
 }
 
 
@@ -394,6 +394,8 @@ class handler(BaseHTTPRequestHandler):
             if kind == "join":
                 new_player_token = secrets.token_urlsafe(28)
                 action["playerId"] = str(uuid.uuid4())
+            elif kind == "answer" and not action.get("playerId") and host_ok:
+                pass
             elif kind in PLAYER_ACTIONS:
                 if not player_ok:
                     raise ApiError("El celular perdió su autorización. Volvé a entrar a la sala.", 401)

@@ -72,6 +72,47 @@ class CloudEngineTests(unittest.TestCase):
         self.assertEqual(cloud.normalize_public_url("family.test/"), "https://family.test")
         self.assertEqual(cloud.normalize_public_url("http://localhost:8765/"), "http://localhost:8765")
 
+    def test_player_avatar_and_live_reactions(self):
+        cloud.set_engine_state(self.state)
+        cloud.game.handle_action({"type": "join", "playerId": "p1", "name": "Ana", "teamId": "sol", "avatar": "🦊"})
+        self.assertEqual(cloud.game.STATE["players"][0]["avatar"], "🦊")
+        cloud.game.handle_action({"type": "react", "playerId": "p1", "emoji": "🔥"})
+        self.assertEqual(len(cloud.game.STATE["reactions"]), 1)
+        self.assertEqual(cloud.game.STATE["reactions"][0]["emoji"], "🔥")
+
+    def test_solo_tv_trivia_and_three_truths_without_phones(self):
+        cloud.set_engine_state(self.state)
+        cloud.game.handle_action({"type": "startGame", "game": "trivia", "difficulty": "facil", "duration": 30, "rounds": 5})
+        cloud.game.handle_action({"type": "rollDice"})
+        self.assertIsNotNone(cloud.game.STATE["lastRoll"])
+        cloud.game.handle_action({"type": "beginRound"})
+        cloud.game.handle_action({"type": "answer", "value": 0})
+        self.assertEqual(cloud.game.STATE["status"], "result")
+
+        cloud.game.handle_action({"type": "startGame", "game": "tres_verdades", "difficulty": "facil"})
+        self.assertEqual(cloud.game.STATE["truthMode"], "tv")
+        cloud.game.handle_action({"type": "hostAnswerLie", "teamId": "sol", "value": 0})
+        cloud.game.handle_action({"type": "hostAnswerLie", "teamId": "luna", "value": 1})
+        self.assertEqual(cloud.game.STATE["status"], "result")
+
+    def test_new_solo_tv_games_and_cup_flow(self):
+        self.assertGreater(len(cloud.game.CONTENT.get("tabu", [])), 20)
+        self.assertGreater(len(cloud.game.CONTENT.get("cinco_segundos", [])), 20)
+        cloud.set_engine_state(self.state)
+        cloud.game.handle_action({"type": "startCup", "mode": "solo_tv", "difficulty": "facil"})
+        self.assertTrue(cloud.game.STATE["cup"]["active"])
+        self.assertEqual(cloud.game.STATE["game"]["id"], "tabu")
+        cloud.game.handle_action({"type": "beginRound"})
+        cloud.game.handle_action({"type": "resolve", "correct": True})
+        self.assertGreater(cloud.game.STATE["teams"][0]["score"], 0)
+        cloud.game.handle_action({"type": "nextCupGame"})
+        self.assertEqual(cloud.game.STATE["game"]["id"], "cinco_segundos")
+        cloud.game.handle_action({"type": "nextCupGame"})
+        cloud.game.handle_action({"type": "nextCupGame"})
+        self.assertEqual(cloud.game.STATE["status"], "cup_complete")
+        self.assertFalse(cloud.game.STATE["cup"]["active"])
+        self.assertTrue(cloud.game.STATE["cup"]["awards"])
+
 
 if __name__ == "__main__":
     unittest.main()

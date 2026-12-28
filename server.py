@@ -116,6 +116,9 @@ def fresh_state():
         "bombRoundWins": {}, "bombRoundWinner": None, "bombGuessPlayer": None,
         "lastAnswerCorrect": None,
         "winnerTeam": None,
+        "reactions": [],
+        "cup": None,
+        "playerStats": {},
         "activity": ["¡Sala lista para recibir a la familia!"],
     }
 
@@ -286,6 +289,16 @@ try:
 except (ImportError, ValueError):
     pass
 try:
+    from tabu_catalog import build_tabu
+    CONTENT["tabu"] = build_tabu()
+except (ImportError, ValueError):
+    pass
+try:
+    from cinco_segundos_catalog import build_cinco_segundos
+    CONTENT["cinco_segundos"] = build_cinco_segundos()
+except (ImportError, ValueError):
+    pass
+try:
     from catalog_expansion import new_mimica_cards
     CONTENT["mimica"].extend(new_mimica_cards(CONTENT["mimica"]))
 except (ImportError, ValueError, KeyError):
@@ -368,6 +381,10 @@ def save_state():
 def public_state(for_player=None):
     snapshot = json.loads(json.dumps(STATE))
     if snapshot.get("prompt") and (snapshot.get("game") or {}).get("id") in ("mimica", "dibujo"):
+        if for_player is None:
+            active = find_player(snapshot.get("activePlayer"))
+            if not active or not active.get("online"):
+                snapshot["hostSecretPrompt"] = snapshot["prompt"]
         if not for_player or for_player != snapshot.get("activePlayer"):
             snapshot["prompt"] = "Contenido secreto en el celular del participante"
             snapshot["answer"] = None
@@ -708,10 +725,7 @@ def set_sing_phase(phase):
 
 def start_just_sing(new_match=True):
     players = [player for player in STATE["players"] if player.get("online")]
-    if not players:
-        STATE.update({"status": "sing_needs_players", "prompt": None, "timerEnds": None})
-        log("Conectá participantes con sus celulares para jugar Just Sing")
-        return
+    tv_mode = not players
     difficulty = (STATE.get("game") or {}).get("difficulty", "aleatorio")
     card = None
     excerpt = ""
@@ -728,6 +742,7 @@ def start_just_sing(new_match=True):
         log("No pude obtener un fragmento de letra. Revisá la conexión e intentá nuevamente")
         return
     STATE["singCard"] = card
+    STATE["singTvMode"] = tv_mode
     STATE["prompt"] = {"excerpt": excerpt}
     STATE["singPhaseWins"] = {team["id"]: 0 for team in STATE["teams"]}
     STATE["singWinnerOrder"] = []
@@ -974,10 +989,11 @@ def prepare_three_truths():
             representatives[team["id"]] = members[index]["id"]
             indexes[team["id"]] = index + 1
     if not representatives:
-        STATE.update({"status": "game_complete", "prompt": None, "timerEnds": None})
-        log("Conectá al menos un representante para jugar Tres verdades y una mentira")
-        return
-    STATE["truthRepresentatives"] = representatives
+        STATE["truthRepresentatives"] = {}
+        STATE["truthMode"] = "tv"
+    else:
+        STATE["truthRepresentatives"] = representatives
+        STATE["truthMode"] = "mobile"
     STATE["truthAnswers"] = {}
     STATE["truthOutcome"] = None
     STATE["prompt"] = card
@@ -1083,7 +1099,13 @@ def resolve_round(correct):
         points = {"facil": 100, "medio": 200, "dificil": 300}.get((STATE.get("prompt") or {}).get("difficulty"), 200)
         won_game = False
         if correct:
+            if (STATE.get("cup") or {}).get("doublePoints"):
+                points *= 2
             team["score"] += points
+            actor_id = (winner_player or {}).get("id") or STATE.get("activePlayer")
+            if actor_id:
+                pstat = STATE.setdefault("playerStats", {}).setdefault(actor_id, {"hits": 0, "reactions": 0})
+                pstat["hits"] += 1
             if game_id == "trivia":
                 category = STATE.get("roundCategory")
                 team.setdefault("stars", {})[category] = team.setdefault("stars", {}).get(category, 0) + 1
@@ -1115,6 +1137,16 @@ def resolve_round(correct):
         STATE["timerEnds"] = None
 
 
+AVATARS = ["🦊", "🐼", "🤖", "🦄", "🦁", "🐙", "🐸", "👽", "🐨", "🐯", "🐧", "🦉"]
+REACTION_EMOJIS = {"👏", "😂", "🔥", "😱"}
+
+
+def pick_avatar(requested=None):
+    if requested in AVATARS:
+        return requested
+    return AVATARS[len(STATE.get("players", [])) % len(AVATARS)]
+
+
 def handle_action(action):
     kind = action.get("type")
     if kind == "join":
@@ -1123,6 +1155,7 @@ def handle_action(action):
             return
         requested_id = str(action.get("playerId") or "p" + os.urandom(4).hex())[:64]
         selected_team = find_team(action.get("teamId"))
+        avatar = pick_avatar(action.get("avatar"))
         existing = find_player(requested_id)
         if not existing:
             # Permite que alguien agregado previamente por el anfitrión conecte
@@ -1135,18 +1168,22 @@ def handle_action(action):
             existing["id"] = requested_id
             existing["online"] = True
             existing["name"] = name
+            if action.get("avatar") in AVATARS:
+                existing["avatar"] = action["avatar"]
+            elif not existing.get("avatar"):
+                existing["avatar"] = avatar
             if selected_team:
                 existing["teamId"] = selected_team["id"]
         else:
             smallest = min(STATE["teams"], key=lambda t: sum(p.get("teamId") == t["id"] for p in STATE["players"]))
-            STATE["players"].append({"id": requested_id, "name": name, "teamId": selected_team["id"] if selected_team else smallest["id"], "online": True})
+            STATE["players"].append({"id": requested_id, "name": name, "teamId": selected_team["id"] if selected_team else smallest["id"], "online": True, "avatar": avatar})
         joined_team = selected_team or find_team(existing.get("teamId")) if existing else selected_team or smallest
         log(f"{name} se unió a {joined_team['name']}")
     elif kind == "addPlayer":
         name = str(action.get("name", "")).strip()[:28]
         if name:
             team = action.get("teamId") or STATE["teams"][0]["id"]
-            STATE["players"].append({"id": "p" + os.urandom(4).hex(), "name": name, "teamId": team, "online": False})
+            STATE["players"].append({"id": "p" + os.urandom(4).hex(), "name": name, "teamId": team, "online": False, "avatar": pick_avatar(action.get("avatar"))})
     elif kind == "movePlayer":
         player = find_player(action.get("playerId"))
         if player and find_team(action.get("teamId")):
@@ -1189,6 +1226,8 @@ def handle_action(action):
             STATE["game"]["duration"] = 90
         if action.get("game") == "quien_soy":
             STATE["game"]["duration"] = 120
+        if action.get("game") == "cinco_segundos":
+            STATE["game"]["duration"] = max(5, min(15, int(action.get("duration", 5))))
         STATE["round"] = 0
         STATE["activeTeam"] = STATE["teams"][0]["id"]
         STATE["battle"] = None
@@ -1225,7 +1264,7 @@ def handle_action(action):
         if STATE.get("status") == "await_roll" and (STATE.get("game") or {}).get("id") == "trivia":
             team = find_team(STATE.get("activeTeam"))
             chosen_player = choose_trivia_player(team["id"]) if team else None
-            if team and chosen_player:
+            if team:
                 STATE["activePlayer"] = chosen_player
                 dice = [random.randint(1, 6), random.randint(1, 6)]
                 start = team.get("position", 0)
@@ -1276,7 +1315,12 @@ def handle_action(action):
         if STATE["status"] == "playing":
             player_id = action.get("playerId")
             battle_players = (STATE.get("battle") or {}).get("players", [])
-            allowed = player_id in battle_players if battle_players else (find_player(player_id) or {}).get("teamId") == STATE.get("activeTeam")
+            if battle_players:
+                allowed = player_id in battle_players
+            elif not player_id and not STATE.get("activePlayer"):
+                allowed = True
+            else:
+                allowed = (find_player(player_id) or {}).get("teamId") == STATE.get("activeTeam")
             if allowed:
                 STATE["answer"] = {"playerId": player_id, "value": action.get("value")}
                 if (STATE.get("game") or {}).get("id") == "trivia":
@@ -1373,6 +1417,45 @@ def handle_action(action):
             STATE["truthAnswers"][team_id] = value
             if len(STATE["truthAnswers"]) == len(STATE.get("truthRepresentatives", {})):
                 resolve_three_truths()
+    elif kind == "hostAnswerLie":
+        team_id = action.get("teamId")
+        value = int(action.get("value", -1))
+        if (
+            (STATE.get("game") or {}).get("id") == "tres_verdades"
+            and STATE.get("status") == "playing"
+            and find_team(team_id)
+            and 0 <= value < len((STATE.get("prompt") or {}).get("statements", []))
+        ):
+            STATE.setdefault("truthAnswers", {})[team_id] = value
+            if len(STATE["truthAnswers"]) >= len(STATE["teams"]):
+                resolve_three_truths()
+    elif kind == "hostAnswerSong":
+        team_id = action.get("teamId")
+        value = int(action.get("value", -1))
+        if (
+            (STATE.get("game") or {}).get("id") == "just_sing"
+            and STATE.get("status") == "sing_question"
+            and find_team(team_id)
+            and 0 <= value < len(STATE.get("singOptions", []))
+        ):
+            if value == STATE.get("singCorrect"):
+                advance_sing_phase(team_id)
+            else:
+                log(f"😜 {find_team(team_id)['name']} falló en Just Sing")
+    elif kind == "hostMysteryGuess":
+        team = find_team(action.get("teamId"))
+        card = STATE.get("mysteryCard") or {}
+        if (STATE.get("game") or {}).get("id") == "incognito" and STATE.get("status") == "mystery_clues" and team:
+            if action.get("correct"):
+                clue_number = STATE.get("mysteryClueIndex", 0) + 1
+                earned = 3 if clue_number <= 6 else 2 if clue_number <= 13 else 1
+                team["score"] += earned * 100
+                STATE["mysteryRoundWinner"] = {"player": team["name"], "teamId": team["id"], "points": earned}
+                STATE["prompt"] = {"clues": card.get("clues", [])[:clue_number], "answer": card.get("prompt")}
+                STATE.update({"status": "mystery_result", "timerEnds": None})
+                log(f"🎉 {team['name']} adivinó a {card.get('prompt')} y sumó {earned} puntos")
+            else:
+                log(f"😅 {team['name']} arriesgó en el living y no acertó")
     elif kind == "answerSong":
         player = find_player(action.get("playerId"))
         value = int(action.get("value", -1))
@@ -1421,6 +1504,79 @@ def handle_action(action):
         submit_bomb_guess(action.get("playerId"), action.get("guess", ""))
     elif kind == "bombExplode":
         if STATE.get("status") == "bomb_active": explode_bomb()
+    elif kind == "react":
+        player = find_player(action.get("playerId"))
+        emoji = action.get("emoji")
+        if player and emoji in REACTION_EMOJIS:
+            now_ms = int(time.time() * 1000)
+            pstat = STATE.setdefault("playerStats", {}).setdefault(player["id"], {"hits": 0, "reactions": 0})
+            pstat["reactions"] += 1
+            recent = [r for r in STATE.get("reactions", []) if now_ms - r.get("ts", 0) < 10000]
+            recent.append({
+                "id": "r" + os.urandom(3).hex(),
+                "playerId": player["id"],
+                "name": player["name"],
+                "avatar": player.get("avatar") or "🎲",
+                "emoji": emoji,
+                "ts": now_ms,
+            })
+            STATE["reactions"] = recent[-8:]
+    elif kind == "startCup":
+        mode = action.get("mode", "express")
+        difficulty = action.get("difficulty", "aleatorio")
+        online_count = sum(1 for p in STATE["players"] if p.get("online"))
+        if mode == "solo_tv" or online_count == 0:
+            queue = ["tabu", "cinco_segundos", "rapido"] if mode != "full" else ["tabu", "cinco_segundos", "rapido", "tres_verdades"]
+        elif mode == "full":
+            queue = ["tabu", "mimica", "incognito", "bomba"] if STATE["players"] else ["tabu", "cinco_segundos", "incognito", "tres_verdades"]
+        else:
+            queue = ["cinco_segundos", "incognito", "rapido"]
+        STATE["playerStats"] = {}
+        for t in STATE["teams"]:
+            t["score"] = 0
+            t["position"] = 0
+            t["stars"] = {}
+            t["finished"] = False
+        STATE["cup"] = {
+            "queue": queue, "index": 0, "total": len(queue),
+            "difficulty": difficulty, "active": True, "complete": False,
+            "doublePoints": len(queue) == 1, "awards": [],
+        }
+        first_game = queue[0]
+        cup_rounds = 1 if first_game == "mimica" else 3
+        cup_dur = 5 if first_game == "cinco_segundos" else 45
+        handle_action({"type": "startGame", "game": first_game, "difficulty": difficulty, "duration": cup_dur, "rounds": cup_rounds, "sessionId": action.get("sessionId")})
+    elif kind == "nextCupGame":
+        cup = STATE.get("cup")
+        if cup and cup.get("active"):
+            cup["index"] = cup.get("index", 0) + 1
+            if cup["index"] < len(cup.get("queue", [])):
+                next_game = cup["queue"][cup["index"]]
+                cup["doublePoints"] = (cup["index"] == len(cup["queue"]) - 1)
+                cup_rounds = 1 if next_game == "mimica" else 3
+                cup_dur = 5 if next_game == "cinco_segundos" else 45
+                handle_action({"type": "startGame", "game": next_game, "difficulty": cup.get("difficulty", "aleatorio"), "duration": cup_dur, "rounds": cup_rounds, "sessionId": action.get("sessionId")})
+            else:
+                cup["active"] = False
+                cup["complete"] = True
+                ranked = sorted(STATE["teams"], key=lambda t: t.get("score", 0), reverse=True)
+                winner = ranked[0] if ranked and ranked[0].get("score", 0) > 0 else None
+                STATE["winnerTeam"] = {"id": winner["id"], "name": winner["name"], "celebrationId": str(time.time_ns())} if winner else None
+                pstats = STATE.get("playerStats", {})
+                awards = []
+                if winner:
+                    awards.append({"icon": "🏆", "title": "Equipo Campeón", "winner": winner["name"], "detail": f"{winner['score']} puntos"})
+                mvp_id = max(pstats, key=lambda pid: pstats[pid].get("hits", 0), default=None) if pstats else None
+                if mvp_id and pstats[mvp_id].get("hits", 0) > 0 and find_player(mvp_id):
+                    mvp = find_player(mvp_id)
+                    awards.append({"icon": "⭐", "title": "MVP de la Noche", "winner": f"{mvp.get('avatar', '⭐')} {mvp['name']}", "detail": f"{pstats[mvp_id]['hits']} aciertos"})
+                react_id = max(pstats, key=lambda pid: pstats[pid].get("reactions", 0), default=None) if pstats else None
+                if react_id and pstats[react_id].get("reactions", 0) > 0 and find_player(react_id):
+                    rp = find_player(react_id)
+                    awards.append({"icon": "🎉", "title": "Alma de la Fiesta", "winner": f"{rp.get('avatar', '🎉')} {rp['name']}", "detail": f"{pstats[react_id]['reactions']} reacciones"})
+                cup["awards"] = awards
+                STATE.update({"game": None, "status": "cup_complete", "prompt": None, "timerEnds": None})
+                log("🏆 ¡Finalizó la Copa Familiar!")
     elif kind == "timeUp":
         if (STATE.get("game") or {}).get("id") == "just_sing" and STATE.get("status") == "sing_question":
             advance_sing_phase()
