@@ -257,10 +257,10 @@ body{background:radial-gradient(circle at 8% 5%,#ffe07b88 0,transparent 20%),rad
 .mode-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 6px; }
 .mode-filter button { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 999px; padding: 8px 14px; font-weight: 800; font-size: 13px; }
 .mode-filter button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
-.mode-badge { display: inline-block; margin: 0 15px 4px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 900; width: max-content; }
-.mode-badge.tv { background: #e3f8f3; color: #067865; }
-.mode-badge.hybrid { background: #f1edff; color: #5d46c6; }
-.mode-badge.mobile { background: #ffe9f0; color: #c42f5c; }
+.mode-badge { display: inline-block; margin: 10px 15px 0; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; width: max-content; }
+.mode-badge.badge-tv { background: #e3f8f3; color: #067865; }
+.mode-badge.badge-hybrid { background: #f1edff; color: #5d46c6; }
+.mode-badge.badge-mobile { background: #ffe9f0; color: #c42f5c; }
 .tv-mode-controls { margin-top: 16px; padding: 14px; border-radius: 16px; background: #f6f3ff; border: 1px dashed #b9a7ff; }
 .tv-mode-controls small { display: block; font-weight: 900; color: var(--purple); letter-spacing: .8px; }
 .tv-shell .tv-mode-controls { display: none !important; }
@@ -368,3 +368,13 @@ body{background:radial-gradient(circle at 8% 5%,#ffe07b88 0,transparent 20%),rad
 .tv-shell .cup-award { background: rgba(255, 255, 255, .1); color: #fff; }
 .tv-shell .cup-award small { color: #ffd23f; }
 .tv-shell .cup-award em { color: #dcd2f6; }
+
+/* Fallback elegante para portadas sin imagen */
+.game-cover-fallback {
+  display: grid; place-items: center; height: 168px;
+  background: linear-gradient(135deg, #5d46c6, #ff5e7e);
+  font-size: 68px;
+}
+.game-cover-fallback.bg-tabu { background: linear-gradient(135deg, #d92b4f, #ff7b54); }
+.game-cover-fallback.bg-cinco_segundos { background: linear-gradient(135deg, #1d7fe6, #08bfa1); }
+.intro-cover .game-cover-fallback { height: 100%; font-size: 86px; }
